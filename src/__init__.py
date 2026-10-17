@@ -241,8 +241,12 @@ class ZuoApiClient:
         return data.get("items") or [], data.get("total") or 0
 
     def get_book(self, novel_id):
-        """按作品 ID 拉取详情，返回 novel 对象或 None。"""
-        payload = self.request("/api/novel", [("id", novel_id)])
+        """按作品 ID 拉取详情，返回 novel 对象或 None。
+
+        端点已从 /api/novel 迁移至 /api/novel/detail（旧端点现为纯分页列表，
+        id 参数会被剥离并返回列表数据导致 novel 恒为 None）。
+        """
+        payload = self.request("/api/novel/detail", [("id", novel_id)])
         data = payload.get("data") or {}
         return data.get("novel")
 
@@ -439,7 +443,7 @@ from calibre.utils.localization import _
 
 PROVIDER_NAME = "Calibre-ZUO Catalog"
 PROVIDER_ID = "calibre_zuo"
-PROVIDER_VERSION = (1, 1, 1)
+PROVIDER_VERSION = (1, 1, 2)
 DEFAULT_BASE_URL = "https://zuo.cc"
 DEFAULT_TIMEOUT = 20
 BUCKET_WINDOW_SECONDS = 600
