@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-Calibre-ZUO 插件打包脚本。
+Calibre-Beitai 插件打包脚本。
 把 src/ 目录压缩为 Calibre 可直接「从文件加载插件」的 zip 包。
-产出路径：项目根目录 calibre-zuo.zip
+产出路径：项目根目录 calibre-beitai.zip
 """
 import os
 import zipfile
 
-OUT_ZIP = "calibre-zuo.zip"
+OUT_ZIP = "calibre-beitai.zip"
 SRC_DIR = "src"
 
 

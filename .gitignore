@@ -10,4 +10,4 @@ out/
 .vscode/
 *.swp
 # 发布用压缩包（由 release 承载，不入库）
-calibre-zuo.zip
+calibre-beitai.zip

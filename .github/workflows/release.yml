@@ -26,13 +26,13 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          files: calibre-zuo.zip
-          name: Calibre-ZUO ${{ github.ref_name }}
+          files: calibre-beitai.zip
+          name: Calibre-Beitai ${{ github.ref_name }}
           body: |
-            一个使用 zuo.cc API 作为数据源的 Calibre 网文刮削工具。
+            一个使用 beitai.cc API 作为数据源的 Calibre 网文刮削工具。
 
             ## 安装
-            在 Calibre 中：首选项 → 插件 → 从文件加载插件 → 选择 calibre-zuo.zip。
-            然后在「获取元数据 / 下载封面」插件列表里勾选 Calibre-ZUO 即可。
+            在 Calibre 中：首选项 → 插件 → 从文件加载插件 → 选择 calibre-beitai.zip。
+            然后在「获取元数据 / 下载封面」插件列表里勾选 Calibre-Beitai 即可。
           draft: false
           prerelease: false

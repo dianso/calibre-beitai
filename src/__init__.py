@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-Calibre-ZUO 数据源客户端。
+Calibre-Beitai 数据源客户端。
 
 背景
 ----
-zuo.cc 的公开只读接口（/api/novel/search、/api/novel/detail 等）允许匿名访问；
+beitai.cc 的公开只读接口（/api/novel/search、/api/novel/detail 等）允许匿名访问；
 站点已移除 API 动态签名校验（2026-11），直接请求即可，但保留 IP 限流，故插件侧需限速。
 """
 import gzip
@@ -14,12 +14,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-class ZuoApiError(Exception):
+class BeitaiApiError(Exception):
     """封装站点 API 的稳定可读错误。"""
 
 
-class ZuoApiClient:
-    """连接 zuo.cc 的轻量只读客户端：负责发送与统一信封解包。"""
+class BeitaiApiClient:
+    """连接 beitai.cc 的轻量只读客户端：负责发送与统一信封解包。"""
 
     def __init__(self, base_url: str, timeout: float = 20.0) -> None:
         self.base_url = base_url.rstrip("/")
@@ -93,11 +93,11 @@ class ZuoApiClient:
                 payload = json.loads(data.decode(charset))
                 return payload, headers
         except HTTPError as err:
-            raise ZuoApiError(f"HTTP 错误: {err.code}")
+            raise BeitaiApiError(f"HTTP 错误: {err.code}")
         except URLError as err:
-            raise ZuoApiError(f"网络错误: {err.reason}")
+            raise BeitaiApiError(f"网络错误: {err.reason}")
         except json.JSONDecodeError as err:
-            raise ZuoApiError(f"解析响应失败: {err.msg}")
+            raise BeitaiApiError(f"解析响应失败: {err.msg}")
 
     def _open(self, req):
         payload, _headers = self._send(req)
@@ -105,16 +105,16 @@ class ZuoApiClient:
         if isinstance(payload, dict):
             if payload.get("success") is False:
                 error = payload.get("error") or {}
-                raise ZuoApiError(f"{error.get('message') or '请求失败'} (code={error.get('code')})")
+                raise BeitaiApiError(f"{error.get('message') or '请求失败'} (code={error.get('code')})")
             return payload
-        raise ZuoApiError("未知响应格式")
+        raise BeitaiApiError("未知响应格式")
 
     @staticmethod
     def _user_agent() -> str:
-        return "calibre-zuo/1.0 (+https://zuo.cc)"
+        return "calibre-beitai/1.0 (+https://beitai.cc)"
 # -*- coding: utf-8 -*-
 """
-Calibre-ZUO：从 zuo.cc 抓取网文元数据与封面的 Calibre 刮削插件。
+Calibre-Beitai：从 beitai.cc 抓取网文元数据与封面的 Calibre 刮削插件。
 
 插件能力
     * identify  : 按「书名 / 书名+作者」搜索，返回候选书籍的标题、作者、封面、
@@ -123,7 +123,7 @@ Calibre-ZUO：从 zuo.cc 抓取网文元数据与封面的 Calibre 刮削插件�
     * 自定义列   : 通过 get_extended_metadata 回填网文字数、连载状态码、首发站、首订数。
 
 数据源
-    复用站点现有只读 API（/api/novel/search、/api/novel/detail），由上方 ZuoApiClient
+    复用站点现有只读 API（/api/novel/search、/api/novel/detail），由上方 BeitaiApiClient
     直接匿名请求（站点已移除动态签名校验，仅保留 IP 限流，故插件侧自带限速）。
 """
 import time
@@ -137,15 +137,15 @@ from calibre.utils.localization import _
 
 
 
-PROVIDER_NAME = "Calibre-ZUO Catalog"
-PROVIDER_ID = "calibre_zuo"
-PROVIDER_VERSION = (1, 2, 0)
-DEFAULT_BASE_URL = "https://zuo.cc"
+PROVIDER_NAME = "Calibre-Beitai Catalog"
+PROVIDER_ID = "calibre_beitai"
+PROVIDER_VERSION = (2, 0, 0)
+DEFAULT_BASE_URL = "https://beitai.cc"
 DEFAULT_TIMEOUT = 20
 BUCKET_WINDOW_SECONDS = 600
 
 # 可署名的作品标识符，用于识别阶段精确回填与二次刮削去重
-IDENTIFIER_KEY = "zuo-novel-id"
+IDENTIFIER_KEY = "beitai-novel-id"
 
 
 class HourBucketRateLimiter:
@@ -204,11 +204,11 @@ class HourBucketRateLimiter:
         return max(delay, 0.01)
 
 
-class CalibreZuo(Source):
+class CalibreBeitai(Source):
     name = PROVIDER_NAME
-    description = _("从 zuo.cc 下载网文元数据和封面")
+    description = _("从 beitai.cc 下载网文元数据和封面")
     supported_platforms = ["windows", "osx", "linux"]
-    author = "zuo"
+    author = "beitai"
     version = PROVIDER_VERSION
     minimum_calibre_version = (5, 0, 0)
     capabilities = frozenset(["identify", "cover"])
@@ -220,7 +220,7 @@ class CalibreZuo(Source):
     )
     options = (
         Option("base_url", "string", DEFAULT_BASE_URL,
-               _("API 地址"), _("站点根地址，默认 https://zuo.cc")),
+               _("API 地址"), _("站点根地址，默认 https://beitai.cc")),
         Option("requests_per_hour", "number", 60,
                _("每小时请求上限"), _("插件会自动按 1/6 设置 10 分钟小桶限速。")),
         Option("page_size", "number", 5,
@@ -246,7 +246,7 @@ class CalibreZuo(Source):
         self.timeout = max(int(self.prefs.get("request_timeout") or DEFAULT_TIMEOUT), 5)
         self.rate_limiter = HourBucketRateLimiter(hour_limit, max(hour_limit // 6, 1))
         base_url = (self.prefs.get("base_url") or DEFAULT_BASE_URL).strip()
-        self.client = ZuoApiClient(base_url, self.timeout)
+        self.client = BeitaiApiClient(base_url, self.timeout)
 
     # ------------------------------------------------------------------
     # identify：识别候选书籍
@@ -269,8 +269,8 @@ class CalibreZuo(Source):
                 return
             try:
                 items, _total = self.client.search_books(query, page=self._use_page(), page_size=self.page_size)
-            except ZuoApiError as err:
-                log.error(f"Calibre-ZUO: 搜索失败，原因: {err}")
+            except BeitaiApiError as err:
+                log.error(f"Calibre-Beitai: 搜索失败，原因: {err}")
                 return
             records = items[: self.page_size]
             for record in records:
@@ -296,8 +296,8 @@ class CalibreZuo(Source):
     def _trace(msg):
         # 磁盘调试追踪：固定落在本项目目录(便于直接读取)，同时写 %TEMP%
         import os, tempfile
-        paths = ["D:/ss/calibre-zuo/trace.log",
-                 os.path.join(tempfile.gettempdir(), "calibre_zuo_trace.log")]
+        paths = ["D:/ss/calibre-beitai/trace.log",
+                 os.path.join(tempfile.gettempdir(), "calibre_beitai_trace.log")]
         for path in paths:
             try:
                 os.makedirs(os.path.dirname(path), exist_ok=True) if os.path.dirname(path) else None
@@ -311,7 +311,7 @@ class CalibreZuo(Source):
         # 全量加固：任何异常都打明细日志，避免 Calibre 只显示“0.0s 失败”而无从排查
         try:
             self._trace("CALL download_cover title=%r identifiers=%r" % (title, identifiers))
-            log.info("Calibre-ZUO: download_cover 命中 (title=%s, identifiers=%s)", title, identifiers)
+            log.info("Calibre-Beitai: download_cover 命中 (title=%s, identifiers=%s)", title, identifiers)
             identifiers = identifiers or {}
             novel_id = self._get_identifier(identifiers)
             cover_url = None
@@ -321,21 +321,21 @@ class CalibreZuo(Source):
                 record = self._safe_load_detail(novel_id, log)
                 if record:
                     cover_url = record.get("cover")
-                    log.info("Calibre-ZUO: 按标识符定位到封面 %s (novel_id=%s)", cover_url, novel_id)
+                    log.info("Calibre-Beitai: 按标识符定位到封面 %s (novel_id=%s)", cover_url, novel_id)
 
             # 无标识符（单独下载封面时）退回到按书名搜索拿封面
             if not cover_url:
                 for query in self._build_keywords(title):
-                    log.info("Calibre-ZUO: 无标识符，按书名搜索封面 query=%s", query)
+                    log.info("Calibre-Beitai: 无标识符，按书名搜索封面 query=%s", query)
                     try:
                         items, _total = self.client.search_books(query, page=1, page_size=self.page_size)
-                    except ZuoApiError as err:
-                        log.error(f"Calibre-ZUO: 封面搜索失败，原因: {err}")
+                    except BeitaiApiError as err:
+                        log.error(f"Calibre-Beitai: 封面搜索失败，原因: {err}")
                         return
-                    log.info("Calibre-ZUO: 书名 %s 命中 %s 条", query, len(items))
+                    log.info("Calibre-Beitai: 书名 %s 命中 %s 条", query, len(items))
                     for item in items:
                         cover_url = item.get("cover")
-                        log.info("Calibre-ZUO: 候选 id=%s cover=%s", item.get("id"), cover_url)
+                        log.info("Calibre-Beitai: 候选 id=%s cover=%s", item.get("id"), cover_url)
                         if cover_url:
                             novel_id = item.get("id")
                             break
@@ -343,36 +343,36 @@ class CalibreZuo(Source):
                         break
 
             if not cover_url or novel_id is None:
-                log.warning("Calibre-ZUO: 未找到可用封面 cover_url=%s novel_id=%s", cover_url, novel_id)
+                log.warning("Calibre-Beitai: 未找到可用封面 cover_url=%s novel_id=%s", cover_url, novel_id)
                 return
-            log.info("Calibre-ZUO: 开始下载封面 %s", cover_url)
+            log.info("Calibre-Beitai: 开始下载封面 %s", cover_url)
             data = self.client.download_cover(cover_url)
-            log.info("Calibre-ZUO: 封面下载完成，字节数=%s", len(data) if data else 0)
+            log.info("Calibre-Beitai: 封面下载完成，字节数=%s", len(data) if data else 0)
             if data:
                 result_queue.put((self, self._to_readable_image(data)))
         except Exception as err:  # 兜底：不放过任何异常，写追踪并打堆栈
             import traceback as _tb
             self._trace("EXC download_cover: %r\n%s" % (err, _tb.format_exc()))
-            log.exception("Calibre-ZUO: download_cover 未捕获异常: %r", err)
+            log.exception("Calibre-Beitai: download_cover 未捕获异常: %r", err)
 
     # ------------------------------------------------------------------
     # 自定义列定义与回填
     # ------------------------------------------------------------------
     def get_custom_column_definitions(self):
         return {
-            "#zuo_word_count": {"label": _("网文字数"), "column_type": "int"},
-            "#zuo_status": {"label": _("连载状态码"), "column_type": "text"},
-            "#zuo_original_site": {"label": _("首发站"), "column_type": "text"},
-            "#zuo_first_order": {"label": _("首订数"), "column_type": "int"},
-            "#zuo_rating_count": {"label": _("评分人数"), "column_type": "int"},
-            "#zuo_read_count": {"label": _("在读人数"), "column_type": "int"},
-            "#zuo_fans_count": {"label": _("粉丝数"), "column_type": "int"},
-            "#zuo_recommended_count": {"label": _("推荐票"), "column_type": "int"},
-            "#zuo_favorited_count": {"label": _("收藏数"), "column_type": "int"},
-            "#zuo_average_sub": {"label": _("均订"), "column_type": "int"},
-            "#zuo_max_sub": {"label": _("最高订"), "column_type": "int"},
-            "#zuo_booklist_count": {"label": _("书单收录"), "column_type": "int"},
-            "#zuo_complete_date": {"label": _("完结日期"), "column_type": "text"},
+            "#beitai_word_count": {"label": _("网文字数"), "column_type": "int"},
+            "#beitai_status": {"label": _("连载状态码"), "column_type": "text"},
+            "#beitai_original_site": {"label": _("首发站"), "column_type": "text"},
+            "#beitai_first_order": {"label": _("首订数"), "column_type": "int"},
+            "#beitai_rating_count": {"label": _("评分人数"), "column_type": "int"},
+            "#beitai_read_count": {"label": _("在读人数"), "column_type": "int"},
+            "#beitai_fans_count": {"label": _("粉丝数"), "column_type": "int"},
+            "#beitai_recommended_count": {"label": _("推荐票"), "column_type": "int"},
+            "#beitai_favorited_count": {"label": _("收藏数"), "column_type": "int"},
+            "#beitai_average_sub": {"label": _("均订"), "column_type": "int"},
+            "#beitai_max_sub": {"label": _("最高订"), "column_type": "int"},
+            "#beitai_booklist_count": {"label": _("书单收录"), "column_type": "int"},
+            "#beitai_complete_date": {"label": _("完结日期"), "column_type": "text"},
         }
 
     def get_extended_metadata(self, identifiers):
@@ -386,27 +386,27 @@ class CalibreZuo(Source):
         result = {}
         # 数值类指标统一走 _cast_int 安全转换（详情字段可能以字符串/数字两种类型出现）
         stats = {
-            "#zuo_word_count": "word_count",
-            "#zuo_first_order": "first_order",
-            "#zuo_rating_count": "rating_count",
-            "#zuo_read_count": "read_count",
-            "#zuo_fans_count": "fans_count",
-            "#zuo_recommended_count": "recommended_count",
-            "#zuo_favorited_count": "favorited_count",
-            "#zuo_average_sub": "average_sub",
-            "#zuo_max_sub": "max_sub",
-            "#zuo_booklist_count": "booklist_count",
+            "#beitai_word_count": "word_count",
+            "#beitai_first_order": "first_order",
+            "#beitai_rating_count": "rating_count",
+            "#beitai_read_count": "read_count",
+            "#beitai_fans_count": "fans_count",
+            "#beitai_recommended_count": "recommended_count",
+            "#beitai_favorited_count": "favorited_count",
+            "#beitai_average_sub": "average_sub",
+            "#beitai_max_sub": "max_sub",
+            "#beitai_booklist_count": "booklist_count",
         }
         for column, field in stats.items():
             value = self._cast_int(record.get(field))
             if value is not None:
                 result[column] = value
         if record.get("status") is not None:
-            result["#zuo_status"] = str(record["status"])
+            result["#beitai_status"] = str(record["status"])
         if record.get("original_site") not in (None, ""):
-            result["#zuo_original_site"] = str(record["original_site"])
+            result["#beitai_original_site"] = str(record["original_site"])
         if record.get("complete_date") not in (None, ""):
-            result["#zuo_complete_date"] = str(record["complete_date"])
+            result["#beitai_complete_date"] = str(record["complete_date"])
         return result
 
     # ------------------------------------------------------------------
@@ -418,8 +418,8 @@ class CalibreZuo(Source):
             if self.rate_limiter:
                 self.rate_limiter.wait_for_slot()
             return self.client.get_book(novel_id)
-        except ZuoApiError as err:
-            log.error(f"Calibre-ZUO: 加载详情失败 id={novel_id}: {err}")
+        except BeitaiApiError as err:
+            log.error(f"Calibre-Beitai: 加载详情失败 id={novel_id}: {err}")
             return None
 
 
@@ -443,7 +443,7 @@ class CalibreZuo(Source):
         book_id = record.get("id")
         if not book_id:
             return
-        # 写入 zuo-novel-id 标识符：Calibre 单独“下载封面”走 get_cover，只能拿 identifiers 匹配书，
+        # 写入 beitai-novel-id 标识符：Calibre 单独“下载封面”走 get_cover，只能拿 identifiers 匹配书，
         # 没有该 id 则封面无法关联到本书；它会显示在书的标识符栏中
         mi = Metadata(record.get("title") or _("(未命名)"))
         mi.set_identifier(IDENTIFIER_KEY, str(book_id))
