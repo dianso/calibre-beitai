@@ -4,14 +4,14 @@ Calibre-Beitai 数据源客户端。
 
 背景
 ----
-beitai.cc 的公开只读接口（/api/novel/search、/api/novel/detail 等）允许匿名访问；
+beitai.cc 的公开只读接口（/api/novel/search、/api/novel/:id 等）允许匿名访问；
 站点已移除 API 动态签名校验（2026-11），直接请求即可，但保留 IP 限流，故插件侧需限速。
 """
 import gzip
 import json
 from typing import Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 class BeitaiApiError(Exception):
@@ -38,10 +38,11 @@ class BeitaiApiClient:
     def get_book(self, novel_id):
         """按作品 ID 拉取详情，返回 novel 对象或 None。
 
-        端点已从 /api/novel 迁移至 /api/novel/detail（旧端点现为纯分页列表，
-        id 参数会被剥离并返回列表数据导致 novel 恒为 None）。
+        作品详情是 RESTful 身份路径 GET /api/novel/:id；
+        旧的 /api/novel/detail?id= 已在 API 路径规范化中下线（现返回 404），
+        id 不能再走 Query，必须作为路径段并做 URL 编码。
         """
-        payload = self.request("/api/novel/detail", [("id", novel_id)])
+        payload = self.request("/api/novel/%s" % quote(str(novel_id), safe=""))
         data = payload.get("data") or {}
         return data.get("novel")
 
@@ -123,7 +124,7 @@ Calibre-Beitai：从 beitai.cc 抓取网文元数据与封面的 Calibre 刮削�
     * 自定义列   : 通过 get_extended_metadata 回填网文字数、连载状态码、首发站、首订数。
 
 数据源
-    复用站点现有只读 API（/api/novel/search、/api/novel/detail），由上方 BeitaiApiClient
+    复用站点现有只读 API（/api/novel/search、/api/novel/:id），由上方 BeitaiApiClient
     直接匿名请求（站点已移除动态签名校验，仅保留 IP 限流，故插件侧自带限速）。
 """
 import time
@@ -139,7 +140,7 @@ from calibre.utils.localization import _
 
 PROVIDER_NAME = "Calibre-Beitai Catalog"
 PROVIDER_ID = "calibre_beitai"
-PROVIDER_VERSION = (2, 0, 0)
+PROVIDER_VERSION = (2, 0, 1)
 DEFAULT_BASE_URL = "https://beitai.cc"
 DEFAULT_TIMEOUT = 20
 BUCKET_WINDOW_SECONDS = 600
@@ -384,21 +385,22 @@ class CalibreBeitai(Source):
         if not record:
             return {}
         result = {}
-        # 数值类指标统一走 _cast_int 安全转换（详情字段可能以字符串/数字两种类型出现）
-        stats = {
-            "#beitai_word_count": "word_count",
-            "#beitai_first_order": "first_order",
-            "#beitai_rating_count": "rating_count",
-            "#beitai_read_count": "read_count",
-            "#beitai_fans_count": "fans_count",
-            "#beitai_recommended_count": "recommended_count",
-            "#beitai_favorited_count": "favorited_count",
-            "#beitai_average_sub": "average_sub",
-            "#beitai_max_sub": "max_sub",
-            "#beitai_booklist_count": "booklist_count",
-        }
-        for column, field in stats.items():
-            value = self._cast_int(record.get(field))
+        # 新版详情把第三方指标收进 qidian/fanqie 等平台对象，旧版平铺在顶层；
+        # 按 (列, 平台, 字段, 旧版顶层字段) 取值，两种响应都能回填。
+        stats = (
+            ("#beitai_word_count", None, "word_count", None),
+            ("#beitai_rating_count", None, "rating_count", None),
+            ("#beitai_read_count", None, "read_count", None),
+            ("#beitai_booklist_count", None, "booklist_count", None),
+            ("#beitai_first_order", "qidian", "shouding", "first_order"),
+            ("#beitai_average_sub", "qidian", "junding", "average_sub"),
+            ("#beitai_max_sub", "qidian", "gaoding", "max_sub"),
+            ("#beitai_fans_count", "qidian", "fans_count", "fans_count"),
+            ("#beitai_recommended_count", "qidian", "recommended_count", "recommended_count"),
+            ("#beitai_favorited_count", "qidian", "favorited_count", "favorited_count"),
+        )
+        for column, platform, field, legacy_field in stats:
+            value = self._cast_int(self._metric(record, platform, field, legacy_field))
             if value is not None:
                 result[column] = value
         if record.get("status") is not None:
@@ -512,13 +514,30 @@ class CalibreBeitai(Source):
     def _extract_tags(tags):
         names = []
         for tag in tags:
-            if isinstance(tag, dict):
-                name = tag.get("name")
-            else:
-                name = tag
-            if isinstance(name, str) and name.strip():
-                names.append(name.strip())
+            name = tag.get("name") if isinstance(tag, dict) else tag
+            display = CalibreBeitai._tag_display_name(name)
+            if display:
+                names.append(display)
         return names
+
+    @staticmethod
+    def _tag_display_name(name):
+        """收敛标签展示名：新版 name 为 [{main_name|name, abbr}] 列表，优先取主名称。"""
+        if isinstance(name, str):
+            return name.strip()
+        if not isinstance(name, list):
+            return ""
+        fallback = ""
+        for item in name:
+            if not isinstance(item, dict):
+                continue
+            main = item.get("main_name")
+            if isinstance(main, str) and main.strip():
+                return main.strip()
+            alias = item.get("name")
+            if not fallback and isinstance(alias, str) and alias.strip():
+                fallback = alias.strip()
+        return fallback
 
     @staticmethod
     def _format_summary(summary):
@@ -562,6 +581,19 @@ class CalibreBeitai(Source):
             return int(value)
         except (TypeError, ValueError):
             return None
+
+    @staticmethod
+    def _metric(record, platform, field, legacy_field=None):
+        """读取平台指标：优先平台对象（qidian/fanqie…），回退旧版顶层字段。"""
+        if platform:
+            metric = record.get(platform)
+            if isinstance(metric, dict):
+                value = metric.get(field)
+                if value not in (None, ""):
+                    return value
+        if legacy_field:
+            return record.get(legacy_field)
+        return record.get(field)
 
     @staticmethod
     def _normalize_rating(value):
